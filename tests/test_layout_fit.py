@@ -52,11 +52,15 @@ def test_body_start_defaults_to_first_page_without_marks():
 def test_format_report_states_conclusion():
     report = {"passes": [{"pass": 1, "pages": 11, "body_start": 5,
                           "violations": [(8, 9.5)]}],
-              "adjusted": [{"caption": "某图", "from_cm": 12.0, "to_cm": 11.0,
-                            "for_page": 8}],
+              "adjusted": [{"caption": "某图", "from_idx": 12, "to_idx": 14,
+                            "paragraph": "如图5所示"}],
+              "suggestions": [{"hint": "第 8 页底部空 9.5 cm：可补一句过渡"}],
               "ok": False}
     text = L.format_report(report)
-    assert "第1轮" in text and "缩图" in text and "人工调版" in text
+    assert "第1轮" in text
+    assert "样式未改动" in text          # 必须先声明没动样式
+    assert "挪到" in text                # 手段一：挪图
+    assert "建议由作者决定" in text       # 手段三：只给建议
 
 
 def test_measure_real_pdf(tmp_path):

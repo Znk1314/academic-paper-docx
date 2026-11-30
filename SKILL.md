@@ -351,6 +351,11 @@ python <SKILL_DIR>/scripts/apd.py recipe check work/figs/gen_fig_line_multiserie
 - 适配守则与配方清单见 `references/recipes.md`
 - 交付 **PNG/PDF + 可复现脚本**；PNG 自带 `width_mm/font_pt` 元数据供 docx 核算字号
 
+**期刊通栏图**：半栏放置会让图内字 < 6.5 pt 时，自动改为通栏（跨双栏，17.9 cm），
+内容模型也可写 `"span": "full"` 强制；实现方式是连续分节（双栏 → 单栏 → 双栏）。
+**摘要比正文窄**：实测正刊摘要左 2.20 cm、宽 16.6—16.75 cm（正文左 1.46、宽 18.25），
+即左右各内缩 0.74 cm。
+
 按刊取成品宽度（插入后不缩放）：`nature` 89/183 mm、`science` 55/183、`ieee` 88.9/181、
 `elsevier` 90/190、`pnas` 87/178、`csae` 86/182、学位论文 75/155。
 Nature 体例规则（7 pt 字号、0.5 pt 轴线、a/b/c 面板标签、误差必交代、9 类问题图型拦截）

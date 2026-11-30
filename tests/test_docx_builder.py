@@ -636,3 +636,85 @@ def test_resolve_profile_priority():
 def test_resolve_profile_unknown_falls_back_single_column():
     profile, _ = db.resolve_profile({"meta": {"doc_type": "技术方案说明书"}})
     assert profile == "thesis"
+
+
+# ---------------------------------------------------------------- 期刊插图与摘要
+
+def _csae_model(figs=None):
+    model = {
+        "profile": "csae",
+        "meta": {"title": "测试期刊稿"},
+        "title_en": "A test title",
+        "authors": ["张三"], "affiliations": ["1. 示例大学，北京 100083"],
+        "authors_en": ["ZHANG San"], "affiliations_en": ["1. Example Univ."],
+        "journal": {"volume": "41", "issue": "15", "year": "2025", "month": "8"},
+        "abstract": {"paragraphs": ["中文摘要。"], "keywords": ["甲"]},
+        "abstract_en": {"paragraphs": ["English abstract."], "keywords": ["a"]},
+        "sections": figs or [
+            {"level": 1, "text": "0　引　言"},
+            {"type": "p", "text": "正文一段。"},
+        ],
+        "references": ["甲. 文献[J]. 刊名, 2020, 1(2): 3-4."],
+    }
+    return model
+
+
+def test_csae_abstract_is_narrower_than_body(tmp_path):
+    """实测正刊：摘要左 2.20cm、宽 16.6—16.75cm，正文左 1.46cm、宽 18.25cm。"""
+    _, path = db.build_journal_from_model(_csae_model(), str(tmp_path / "a.docx"))
+    doc = Document(path)
+    abs_p = next(p for p in doc.paragraphs if p.text.startswith("摘　要"))
+    indent_cm = abs_p.paragraph_format.left_indent.cm
+    assert indent_cm == pytest.approx(0.74, abs=0.02)
+    # 摘要有效宽 = 版心 − 左右缩进
+    text_w = (21.0 - 1.46 - 1.28)
+    assert (text_w - 2 * indent_cm) == pytest.approx(16.75, abs=0.1)
+
+
+def test_csae_figure_span_full_crosses_columns(tmp_path):
+    """span=full 的图要单独成节（栏数=1），前后各切一次 → 至少 3 个节。"""
+    png = tmp_path / "f.png"
+    from PIL import Image
+    from PIL.PngImagePlugin import PngInfo
+    info = PngInfo()
+    info.add_text("Software", "academic-paper-docx width_mm=86.0 font_pt=9.0 style=cn")
+    Image.new("RGB", (860, 560), "white").save(png, pnginfo=info, dpi=(200, 200))
+
+    model = _csae_model([
+        {"level": 1, "text": "0　引　言"},
+        {"type": "p", "text": "如图1所示。"},
+        {"type": "figure", "path": str(png), "caption": "示例图",
+         "caption_en": "Example", "span": "full"},
+        {"type": "p", "text": "图后正文。"},
+    ])
+    _, path = db.build_journal_from_model(model, str(tmp_path / "b.docx"))
+    doc = Document(path)
+    counts = []
+    for sec in doc.sections:
+        cols = sec._sectPr.find(qn("w:cols"))
+        counts.append(int(cols.get(qn("w:num")) or 1) if cols is not None else 1)
+    assert counts.count(1) >= 1 and 2 in counts, counts
+    # 图宽应等于通栏值
+    shape = doc.inline_shapes[0]
+    assert shape.width.cm == pytest.approx(db.CSAE_SPEC["figure_full_cm"], abs=0.05)
+
+
+def test_csae_small_font_figure_auto_becomes_full(tmp_path):
+    """半栏插入后图内字 <6.5pt 时，自动改通栏并留下警告。"""
+    png = tmp_path / "small.png"
+    from PIL import Image
+    from PIL.PngImagePlugin import PngInfo
+    info = PngInfo()
+    info.add_text("Software", "academic-paper-docx width_mm=180.0 font_pt=9.0 style=cn")
+    Image.new("RGB", (1800, 1200), "white").save(png, pnginfo=info, dpi=(200, 200))
+
+    model = _csae_model([
+        {"level": 1, "text": "0　引　言"},
+        {"type": "p", "text": "如图1所示。"},
+        {"type": "figure", "path": str(png), "caption": "小字图"},
+    ])
+    builder, path = db.build_journal_from_model(model, str(tmp_path / "c.docx"))
+    doc = Document(path)
+    assert doc.inline_shapes[0].width.cm == pytest.approx(
+        db.CSAE_SPEC["figure_full_cm"], abs=0.05)
+    assert any("通栏" in w for w in builder.warnings)

@@ -1175,8 +1175,26 @@ class PaperBuilder:
         return table
 
     # ---------- 图片
+    def _figure_effective_font(self, path, width_cm):
+        """按 PNG 里记录的"设计宽度/基准字号"折算插入后的有效字号（pt）。"""
+        try:
+            from PIL import Image
+            with Image.open(path) as img:
+                software = (img.info or {}).get("Software") or ""
+        except Exception:
+            return None
+        design_w = design_pt = None
+        for token in software.split():
+            if token.startswith("width_mm="):
+                design_w = float(token.split("=")[1])
+            elif token.startswith("font_pt="):
+                design_pt = float(token.split("=")[1])
+        if not (design_w and design_pt):
+            return None
+        return design_pt * (float(width_cm) * 10.0 / design_w)
+
     def add_figure(self, path, caption=None, note=None, width_cm=None,
-                   caption_en=None):
+                   caption_en=None, span=None):
         """插入插图并校验尺寸（GB/T 7713.2—2022 5.4.1）。
 
         三道约束：
@@ -1190,11 +1208,31 @@ class PaperBuilder:
             raise FileNotFoundError("图片不存在：%s" % path)
         name = os.path.basename(path)
         width_cm = float(width_cm or self.spec["figure_default_cm"])
+
+        # span="full" 直接按通栏宽度（期刊跨栏图），否则按给定/默认宽度
+        if span == "full":
+            width_cm = self.spec.get("figure_full_cm", width_cm)
         max_w = self.spec["figure_max_cm"]
         if width_cm > max_w:
             self.warnings.append("图片 %s 宽度 %.1f cm 超过版心 %.1f cm，已自动收窄"
                                  % (name, width_cm, max_w))
             width_cm = max_w
+
+        # 半栏放不下时改通栏的判断在 render()（期刊模板会切单栏分节）；
+        # 这里只对"直接调用 add_figure"的旧路径兜底，且不重复告警。
+        promote_pt = self.spec.get("figure_promote_font_pt")
+        if (promote_pt and span != "full" and width_cm < self.spec.get("figure_full_cm", 0)
+                and not self.spec.get("_promoted")):
+            eff = self._figure_effective_font(path, width_cm)
+            if eff is not None and eff < promote_pt:
+                full = self.spec.get("figure_full_cm")
+                eff_full = self._figure_effective_font(path, full)
+                self.warnings.append(
+                    "图片 %s 半栏（%.1f cm）时图内字仅 %.1f pt，已改为通栏 %.1f cm"
+                    "（图内字约 %.1f pt）；跨双栏插图请按 GB/T 7713.2—2022 5.4.1 紧随首次提及处"
+                    % (name, width_cm, eff, full, eff_full if eff_full else 0))
+                width_cm = full
+                span = "full"
 
         # 原生尺寸 → 高度与缩放比
         try:
@@ -1425,10 +1463,35 @@ class PaperBuilder:
                            columns=item.get("columns"),
                            digits=item.get("digits"))
         elif typ == "figure":
-            self.add_figure(item["path"], caption=item.get("caption"),
-                            caption_en=item.get("caption_en"),
-                            note=item.get("note"),
-                            width_cm=item.get("width_cm"))
+            # 跨双栏的两种来源：
+            #   1) 内容模型显式写 "span": "full"
+            #   2) 半栏放不下（图内字会小于 6.5 pt）——期刊模板下自动改通栏
+            span = item.get("span")
+            caption = item.get("caption")
+            caption_en = item.get("caption_en")
+            note = item.get("note")
+            width_cm = item.get("width_cm")
+            want_full = span == "full"
+            if not want_full and isinstance(self, JournalBuilder):
+                probe = float(width_cm or self.spec["figure_default_cm"])
+                eff = self._figure_effective_font(self._resolve_path(item["path"]),
+                                                  probe)
+                promote = self.spec.get("figure_promote_font_pt")
+                if promote and eff is not None and eff < promote:
+                    want_full = True
+                    self.warnings.append(
+                        "图片 %s 半栏（%.1f cm）时图内字仅 %.1f pt，已改为通栏 %.1f cm；"
+                        "跨双栏插图应紧随首次提及处（GB/T 7713.2—2022 5.4.1）"
+                        % (os.path.basename(item["path"]), probe, eff,
+                           self.spec["figure_full_cm"]))
+            if want_full and isinstance(self, JournalBuilder):
+                self.add_figure_full(item["path"], caption=caption,
+                                     caption_en=caption_en, note=note,
+                                     width_cm=self.spec["figure_full_cm"])
+            else:
+                self.add_figure(item["path"], caption=caption,
+                                caption_en=caption_en, note=note,
+                                width_cm=width_cm, span=span)
         elif typ == "equation":
             self.add_equation(item.get("latex", item.get("text", "")),
                               number=item.get("number"),
@@ -1652,14 +1715,22 @@ CSAE_SPEC = {
     "colors": {"navy": "000000", "blue": "000000", "orange": "000000",
                "green": "000000", "ink": "000000", "gray": "000000",
                "pale": "FFFFFF", "pale_line": "000000"},
+    # 版心 = 21.0 − 1.46 − 1.28 = 18.26 cm；实测该刊通栏图为 17.90 cm
     "text_width_cm": 18.25,
+    # 实测 3 篇已刊登论文（2025—2026）：摘要左 2.20 cm、右 18.95 cm、宽 16.6—16.75 cm；
+    # 正文左 1.46 cm、宽 18.25 cm —— 摘要比正文窄约 1.5 cm（左右各内缩）
+    "abstract_indent_cm": 0.74,      # 摘要块相对正文的左右缩进
+    "abstract_width_cm": 16.75,
     "table_width_cm": 8.60,
     "table_rules": {"outer_sz": 6, "header_sz": 4},   # 0.75 pt / 0.5 pt
-    "figure_half_cm": 4.20,
-    "figure_full_cm": 8.60,
+    # 插图：单栏 8.60 cm、通栏 17.90 cm（实测《农业工程学报》正刊）
+    "figure_half_cm": 8.60,
+    "figure_full_cm": 17.90,
     "figure_default_cm": 8.60,
-    "figure_max_cm": 8.60,
-    "figure_max_height_cm": 18.0,
+    "figure_max_cm": 17.90,
+    # 半栏放置时图内文字若小于该值，自动改为通栏（避免字太小）
+    "figure_promote_font_pt": 6.5,
+    "figure_max_height_cm": 20.0,
     "line_spacing": 1.15,
     "para_space_after": 3,
     # 期刊：图表题的英文另起一行（学位论文可与中文同行）
@@ -1824,6 +1895,10 @@ class JournalBuilder(PaperBuilder):
                     r._r.getparent().remove(r._r)
 
     # ---------- 前置部分
+    def _abstract_indent(self):
+        """摘要块相对正文的左右缩进（实测《农业工程学报》摘要比正文窄）。"""
+        return Cm(self.spec.get("abstract_indent_cm", 0.0))
+
     def add_journal_front(self, model):
         j = model.get("journal", {})
         meta = model.get("meta", {})
@@ -1860,11 +1935,14 @@ class JournalBuilder(PaperBuilder):
             self._run(p, "（" + "；".join(affs) + "）", size=self._s("affil"))
 
         zh = model.get("abstract") or {}
+        ind = self._abstract_indent()
         if zh.get("paragraphs"):
             p = self.doc.add_paragraph()
             para_format(p, align=WD_ALIGN_PARAGRAPH.JUSTIFY, first_line_indent=0,
                         first_line_chars=0, space_before=4, space_after=2,
                         line_spacing=1.15)
+            p.paragraph_format.left_indent = ind
+            p.paragraph_format.right_indent = ind
             self._run(p, "摘　要：", self._f("head_cn"), self._f("head_en"),
                       self._s("abstract"), True, rgb("000000"))
             self._run(p, "".join(zh["paragraphs"]), size=self._s("abstract"))
@@ -1873,6 +1951,8 @@ class JournalBuilder(PaperBuilder):
             para_format(p, align=WD_ALIGN_PARAGRAPH.JUSTIFY, first_line_indent=0,
                         first_line_chars=0, space_before=0, space_after=2,
                         line_spacing=1.15)
+            p.paragraph_format.left_indent = ind
+            p.paragraph_format.right_indent = ind
             self._run(p, "关键词：", self._f("head_cn"), self._f("head_en"),
                       self._s("keywords"), True, rgb("000000"))
             self._run(p, "；".join(zh["keywords"]), size=self._s("keywords"))
@@ -1883,6 +1963,7 @@ class JournalBuilder(PaperBuilder):
                 para_format(p, align=WD_ALIGN_PARAGRAPH.LEFT,
                             first_line_indent=0, first_line_chars=0,
                             space_before=0, space_after=2, line_spacing=1.15)
+                p.paragraph_format.left_indent = ind
                 extra = ""
                 if key == "clc":
                     extra = ("文献标志码：%s　文章编号：%s"
@@ -1938,6 +2019,42 @@ class JournalBuilder(PaperBuilder):
             self._run(p, "Keywords: ", self._f("head_cn"), self._f("head_en"),
                       self._s("abstract_en"), True, rgb("000000"))
             self._run(p, "; ".join(en["keywords"]), size=self._s("abstract_en"))
+
+    # ---------- 通栏插图（跨双栏）
+    def _section_switch(self, columns):
+        """插入一个"到此为止"的连续分节，并把**后续内容**设为指定栏数。
+
+        Word 的 sectPr 描述的是它所在位置**之前**那一段的版面，
+        所以"切栏"必须先结束旧节，再让新节带上目标栏数。
+        """
+        prev = self.doc.sections[-1]
+        sec = self.doc.add_section(WD_SECTION.CONTINUOUS)
+        for attr, key in (("left_margin", "left_cm"), ("right_margin", "right_cm"),
+                          ("top_margin", "top_cm"), ("bottom_margin", "bottom_cm")):
+            setattr(sec, attr, Cm(self.spec["page"][key]))
+        # 旧节保持它原来的栏数（双栏），新节改为目标栏数
+        _set_columns(prev, self.spec["columns"]["count"],
+                     self.spec["columns"]["space_cm"])
+        if columns > 1:
+            _set_columns(sec, columns, self.spec["columns"]["space_cm"])
+        else:
+            _set_columns(sec, 1, 0.0)
+        return sec
+
+    def add_figure_full(self, path, caption=None, note=None, caption_en=None,
+                        width_cm=None):
+        """跨双栏插图：前后各插一次连续分节（单栏 → 图 → 双栏）。
+
+        GB/T 7713.2—2022 5.4.1 只看"图内文字清晰可见"；
+        若半栏会把字压到 6 pt 以下，就应跨栏，而不是继续缩字。
+        """
+        columns = self.spec["columns"]["count"]
+        self._section_switch(1)
+        width = float(width_cm or self.spec["figure_full_cm"])
+        p = super().add_figure(path, caption=caption, note=note,
+                               width_cm=width, caption_en=caption_en, span="full")
+        self._section_switch(columns)
+        return p
 
     # ---------- 组装
     def build_journal(self, model, out_path):
