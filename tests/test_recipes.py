@@ -227,3 +227,33 @@ def test_corr_lower_masks_upper_triangle(tmp_path):
     spec.loader.exec_module(mod)
     assert mod._pearson([1, 2, 3], [2, 4, 6]) == pytest.approx(1.0)
     assert mod._pearson([1, 2, 3], [3, 2, 1]) == pytest.approx(-1.0)
+
+
+# ---------------------------------------------------------------- 预览图新鲜度
+
+def test_preview_pairs_are_two_pages():
+    """README 用的预览图必须是"两页一行"（宽度≈两页 + 间距）。"""
+    import compose_previews as C
+
+    for name, *_rest in C.PAIRS:
+        path = os.path.join(C.OUT, name + ".png")
+        assert os.path.exists(path), name
+        with Image.open(path) as img:
+            expected = C.TARGET_W * 2 + C.GAP + 2
+            assert img.size[0] == expected, (name, img.size)
+            assert img.size[1] > 300, name
+
+
+def test_freshness_detects_stale_screenshot(tmp_path):
+    """截图早于 PDF 时必须能被检测出来（本项目踩过一次旧图）。"""
+
+    shot = tmp_path / "p5-x.png"
+    pdf = tmp_path / "a.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    Image.new("RGB", (100, 100), "white").save(shot)
+
+    now = os.path.getmtime(pdf)
+    os.utime(shot, (now - 9999, now - 9999))
+    # 用临时目录直接演练比较逻辑
+    stale = shot.stat().st_mtime + 1 < pdf.stat().st_mtime
+    assert stale

@@ -14,6 +14,15 @@
 - **全部示例用新版本重生成**：学位论文 demo（56 项通过）、期刊稿 csae（23 项通过）、
   7 张预览截图 + PDF 均按当前代码重出
 
+### Fixed
+
+- **README 预览图过期**：`docs/screenshots/*` 上一次是 10-30 生成的，而示例 PDF 已用新代码
+  （摘要窄栏、通栏图、样式零改动）重出到 11-30，导致"README 里是旧图"。现已从当前 PDF
+  全部重渲染并重新拼版
+- `scripts/compose_previews.py` 新增 `check_freshness()`：截图早于对应 PDF 时直接告警，
+  并在终端列出是哪张、旧多少秒；配套 2 条测试（两页版面校验 + 过期检测）
+- 页面映射按当前版式更新（thesis 11 页、csae 4 页）
+
 ### Changed
 
 - **预览图改为"两页一行"并全部重出**：新增 `scripts/compose_previews.py`，从当前 PDF

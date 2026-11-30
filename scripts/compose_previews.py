@@ -36,8 +36,8 @@ PAIRS = [
     ("p1-cover-abstract", THESIS, 1, 2, "单栏：封面 + 摘要"),
     ("p2-toc-body", THESIS, 4, 5, "单栏：目录 + 正文首页"),
     ("p3-table-line", THESIS, 7, 8, "单栏：三线表 + 折线图 + 分组柱"),
-    ("p4-scatter-box", THESIS, 9, 10, "单栏：散点 + 箱线 + 热图 + 结论"),
-    ("p5-csae-cover", CSAE, 1, 2, "双栏：题名摘要 + 图 1—3 与表 2"),
+    ("p4-scatter-box", THESIS, 9, 10, "单栏：散点 + 箱线 + 热图"),
+    ("p5-csae-cover", CSAE, 1, 2, "双栏：题名摘要（窄栏）+ 图 1—3 与表 2"),
     ("p6-csae-tail", CSAE, 3, 4, "双栏：图 4—5 与表 3 + 参考文献"),
 ]
 
@@ -110,6 +110,26 @@ def compose_figures(height=430):
     return made
 
 
+def check_freshness(out_dir=OUT):
+    """截图若早于对应 PDF，说明文档图已过期（本项目踩过一次）。"""
+
+    problems = []
+    pairs = [("examples/demo/build/demo_report.pdf", "p1"),
+             ("examples/journal_csae/build/csae_demo.pdf", "p5")]
+    for pdf_rel, prefix in pairs:
+        pdf = os.path.join(REPO, pdf_rel)
+        if not os.path.exists(pdf):
+            continue
+        pdf_ts = os.path.getmtime(pdf)
+        for name in os.listdir(out_dir):
+            if name.startswith(prefix) and name.endswith(".png"):
+                shot_ts = os.path.getmtime(os.path.join(out_dir, name))
+                if shot_ts + 1 < pdf_ts:
+                    problems.append("%s 比 %s 旧（%.0f s）"
+                                    % (name, pdf_rel, pdf_ts - shot_ts))
+    return problems
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="拼两页一行的预览图")
     ap.add_argument("--out", default=OUT)
@@ -125,6 +145,11 @@ def main(argv=None):
                        os.path.join(args.out, name + ".png"))
         made.append(name)
         print("  %-20s %sx%s  %s" % (name, size[0], size[1], caption))
+    stale = check_freshness(args.out)
+    if stale:
+        print("  ⚠ 截图早于 PDF，可能过期：")
+        for item in stale:
+            print("    - %s" % item)
     print("共 %d 张（每张两页）→ %s" % (len(made), args.out))
     if args.figures:
         prints = compose_figures()
