@@ -718,3 +718,18 @@ def test_csae_small_font_figure_auto_becomes_full(tmp_path):
     assert doc.inline_shapes[0].width.cm == pytest.approx(
         db.CSAE_SPEC["figure_full_cm"], abs=0.05)
     assert any("通栏" in w for w in builder.warnings)
+
+
+def test_csae_english_abstract_spans_full_width(tmp_path):
+    """实测三篇正刊：英文摘要左 1.46cm、宽 18.07cm（满版心），不做缩进。"""
+    _, path = db.build_journal_from_model(_csae_model(), str(tmp_path / "en.docx"))
+    doc = Document(path)
+    en = next(p for p in doc.paragraphs if p.text.startswith("Abstract"))
+    assert en.paragraph_format.left_indent in (None, 0) or \
+        en.paragraph_format.left_indent.cm == 0
+    kw = next(p for p in doc.paragraphs if p.text.startswith("Keywords"))
+    assert kw.paragraph_format.left_indent in (None, 0) or \
+        kw.paragraph_format.left_indent.cm == 0
+    # 中文摘要必须缩进
+    zh = next(p for p in doc.paragraphs if p.text.startswith("摘　要"))
+    assert zh.paragraph_format.left_indent.cm == pytest.approx(0.74, abs=0.02)

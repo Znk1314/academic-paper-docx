@@ -2002,6 +2002,8 @@ class JournalBuilder(PaperBuilder):
                         first_line_chars=0, space_before=0, space_after=4,
                         line_spacing=1.15)
             self._run(p, "(" + "; ".join(affs_en) + ")", size=self._s("affil"))
+        # 英文摘要不做左右缩进：实测三篇已刊登论文，英文摘要左 1.46 cm、
+        # 宽 18.07 cm（= 满版心），只有中文摘要内缩 0.74 cm
         en = model.get("abstract_en") or {}
         if en.get("paragraphs"):
             p = self.doc.add_paragraph()
